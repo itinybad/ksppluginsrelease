@@ -23,27 +23,45 @@ final class KspGeOfferModifier
         if (slot == null || price <= 0 || !Rs2GrandExchange.isOpen()
                 || Rs2GrandExchange.isOfferScreenOpen()) return false;
         Widget slotWidget = Rs2Widget.getWidget(InterfaceID.GE_OFFERS, 7 + slot.ordinal());
-        if (slotWidget == null || slotWidget.getActions() == null) return false;
+        if (slotWidget == null) return false;
 
+        Widget actionWidget = slotWidget.getChild(2);
+        String[] actions = actionWidget != null && actionWidget.getActions() != null
+                ? actionWidget.getActions() : slotWidget.getActions();
         int optionIndex = -1;
-        String[] actions = slotWidget.getActions();
-        for (int i = 0; i < actions.length; i++)
+        if (actions != null)
         {
-            if (actions[i] != null && "Modify offer".equalsIgnoreCase(actions[i].trim()))
+            for (int i = 0; i < actions.length; i++)
             {
-                optionIndex = i + 1;
-                break;
+                if (actions[i] != null && "Modify offer".equalsIgnoreCase(actions[i].trim()))
+                {
+                    optionIndex = i + 1;
+                    break;
+                }
             }
         }
-        if (optionIndex < 1) return false; // Do not guess an action index.
 
-        Rectangle bounds = slotWidget.getBounds();
-        if (bounds == null) return false;
-        Microbot.doInvoke(new NewMenuEntry().option("Modify offer").target("")
-                .identifier(optionIndex).type(MenuAction.CC_OP).param0(2)
-                .param1(slotWidget.getId()).itemId(-1).forceLeftClick(false), bounds);
+        if (optionIndex >= 1)
+        {
+            Rectangle bounds = actionWidget != null && actionWidget.getBounds() != null
+                    ? actionWidget.getBounds() : slotWidget.getBounds();
+            if (bounds == null) return false;
+            Microbot.doInvoke(new NewMenuEntry().option("Modify offer").target("")
+                    .identifier(optionIndex).type(MenuAction.CC_OP).param0(2)
+                    .param1(slotWidget.getId()).itemId(-1).forceLeftClick(false), bounds);
+        }
+        else
+        {
+            Rs2Widget.clickWidgetFast(slotWidget, 2, 3);
+        }
 
-        if (!sleepUntil(Rs2GrandExchange::isOfferScreenOpen, 3000)) return false;
+        if (!sleepUntil(() -> Rs2Widget.getWidget(InterfaceID.GeOffers.SETUP) != null
+                || Rs2GrandExchange.isOfferScreenOpen(), 3500)) return false;
+        if (Rs2Widget.getWidget(InterfaceID.GeOffers.SETUP) == null)
+        {
+            if (!Rs2Widget.clickWidget(InterfaceID.GeOffers.DETAILS_MODIFY)
+                    || !sleepUntil(() -> Rs2Widget.getWidget(InterfaceID.GeOffers.SETUP) != null, 3000)) return false;
+        }
         Widget container = Rs2Widget.getWidget(InterfaceID.GE_OFFERS, 26);
         if (container == null) return false;
         Widget priceButton = container.getChild(12);
