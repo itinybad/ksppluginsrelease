@@ -415,6 +415,14 @@ public class KspAccountBuilderScript extends KspManagedScript
             // Even when the base Script refuses to run during a shared pause or
             // logout, keep its break deadline aligned with actual active time.
             updateBreakRuntimeClock();
+            if (breakActive && !shuttingDown)
+            {
+                long now = System.currentTimeMillis();
+                if (config != null && !config.doBreaks()) cancelBreakAfterDisable(now);
+                else handleBreak(now);
+                updateWindowTitle();
+                return;
+            }
             if (shuttingDown || !super.run() || shuttingDown) return;
             syncDebugLogging(false);
             sampleTaskStall();
@@ -2700,7 +2708,11 @@ public class KspAccountBuilderScript extends KspManagedScript
         try
         {
             String currentTitle = ClientUI.getFrame().getTitle();
-            if (currentTitle != null && !currentTitle.isEmpty()) originalWindowTitle = currentTitle;
+            if (currentTitle != null && !currentTitle.isEmpty())
+            {
+                int suffix = currentTitle.indexOf(" - Breaking for: ");
+                originalWindowTitle = suffix >= 0 ? currentTitle.substring(0, suffix) : currentTitle;
+            }
         }
         catch (Exception ignored) { }
     }
@@ -2712,8 +2724,13 @@ public class KspAccountBuilderScript extends KspManagedScript
             // A separate KSP break timer owns the title during its own logout break.
             // Do not overwrite its countdown every account-builder scheduler cycle.
             if (javax.swing.UIManager.get("ksp.break.windowTitleOwner") != null) return;
-            if (!breakActive) { ClientUI.getFrame().setTitle(originalWindowTitle); return; }
-            ClientUI.getFrame().setTitle(originalWindowTitle + " - Breaking for: " + formatBreakDuration(getBreakTimeRemainingSeconds()));
+            final String nextTitle = breakActive
+                    ? originalWindowTitle + " - Breaking for: " + formatBreakDuration(getBreakTimeRemainingSeconds())
+                    : originalWindowTitle;
+            javax.swing.SwingUtilities.invokeLater(() -> {
+                try { ClientUI.getFrame().setTitle(nextTitle); }
+                catch (Exception ignored) { }
+            });
         }
         catch (Exception ignored) { }
     }
