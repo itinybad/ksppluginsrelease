@@ -19,6 +19,7 @@ public class KspSmartEnchantOverlay extends OverlayPanel {
 
     @Override public Dimension render(Graphics2D g) {
         KspSmartEnchantScript s=plugin.getScript();
+        if (s==null) return super.render(g);
         EnchantQuote q=s.getQuote();
         panelComponent.setPreferredSize(new Dimension(315,330));
         panelComponent.setBackgroundColor(new Color(0,0,0,180));

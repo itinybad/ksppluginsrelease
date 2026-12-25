@@ -155,7 +155,7 @@ public class KspSmartEnchantScript extends KspBreakAwareScript {
     private List<Integer> candidateStaves() {
         List<Integer> ids=new ArrayList<>(); ids.add(weapon());
         if (config.equipBankedStaff())
-            for (int id:BASIC_STAVES) if (!ids.contains(id) && Rs2Bank.count(id)>0) ids.add(id);
+            for (int id:BASIC_STAVES) if (!ids.contains(id) && total(id)>0) ids.add(id);
         return ids;
     }
 
@@ -206,7 +206,7 @@ public class KspSmartEnchantScript extends KspBreakAwareScript {
                 quote.recipe,quote.profit,quote.roi,quote.gpHour,quote.xpHour,quote.staffId);
         } else {
             if (eligibleRoutes==0) waitFor("No eligible recipes");
-            else if (quotedRoutes==0) waitFor("Missing market prices",3);
+            else if (quotedRoutes==0) waitFor("Missing market prices");
             else if (!marginPassed) waitFor("Best route below profit gate");
             else if (!config.buyMissingInputs()) waitFor("No complete eligible bank stock");
             else waitFor("Profitable route below minimum restock");
@@ -230,10 +230,11 @@ public class KspSmartEnchantScript extends KspBreakAwareScript {
         if (quote==null) return false;
         int target=quote.staffId;
         if (target==weapon()) return true;
-        if (!config.equipBankedStaff() || !Arrays.stream(BASIC_STAVES).anyMatch(i -> i==target) || Rs2Bank.count(target)<=0) {
+        if (!config.equipBankedStaff() || !Arrays.stream(BASIC_STAVES).anyMatch(i -> i==target) || total(target)<=0) {
             state=SmartEnchantState.SCANNING_MARKET; status="Staff changed; rescanning"; return false;
         }
-        status="Equipping banked "+name(target);
+        status="Equipping "+name(target);
+        if (qty(target)>0) return Rs2Inventory.interact(target, "Wield") && sleepUntil(() -> weapon()==target,4000);
         return Rs2Bank.withdrawAndEquip(target) && sleepUntil(() -> weapon()==target,4000);
     }
 
@@ -263,7 +264,7 @@ public class KspSmartEnchantScript extends KspBreakAwareScript {
                 batch=0; state=SmartEnchantState.SCANNING_MARKET; return;
             }
             if (banked>0) {
-                if (Rs2Inventory.emptySlotCount()==0) {
+                if (qty(id)==0 && Rs2Inventory.emptySlotCount()==0) {
                     waitFor("No inventory space for rune stack"); return;
                 }
                 int expected=cap(total(id));
@@ -941,6 +942,7 @@ public class KspSmartEnchantScript extends KspBreakAwareScript {
         Set<Integer> ids=new HashSet<>(); ids.add(COINS);
         for (Runes r:Runes.values()) ids.add(r.getItemId());
         for (EnchantRecipe r:EnchantRecipe.values()) if (r.tier!=null) { ids.add(r.inputId); ids.add(r.outputId); }
+        if (config.equipBankedStaff()) for (int id:BASIC_STAVES) ids.add(id);
         java.util.function.Predicate<Rs2ItemModel> supported=m -> ids.contains(m.getId()) || (m.isNoted()&&ids.contains(m.getUnNotedId()));
         if (Rs2Inventory.get(supported)==null) return true;
         status="Depositing supported inventory";

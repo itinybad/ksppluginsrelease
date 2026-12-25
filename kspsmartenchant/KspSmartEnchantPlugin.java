@@ -34,13 +34,17 @@ public class KspSmartEnchantPlugin extends Plugin {
     KspSmartEnchantScript getScript() { return script; }
 
     @Override protected void startUp() {
-        breaks.start(config); overlays.add(overlay); script.run(config);
+        breaks.start(config, () -> {
+            SmartEnchantState s = script.getState();
+            return s != SmartEnchantState.STOPPED && s != SmartEnchantState.ERROR && s != SmartEnchantState.WAITING;
+        });
+        overlays.add(overlay); script.run(config);
         LOG.info("KSP Smart Enchant v{} started",VERSION);
     }
 
     @Override protected void shutDown() {
-        try { script.stopScript(); overlays.remove(overlay); }
-        finally { breaks.shutdown(); }
+        try { script.stopScript(); }
+        finally { overlays.remove(overlay); breaks.shutdown(); }
     }
 
     public void prepareHotUnload() throws Exception { shutDown(); }
