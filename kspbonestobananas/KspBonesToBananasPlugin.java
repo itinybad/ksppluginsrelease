@@ -26,7 +26,9 @@ public class KspBonesToBananasPlugin extends Plugin
     private final KspBreakService breaks = new KspBreakService();
 
     public static final String VERSION = "0.0.16";
+    public static final String COMMIT = "c0a5ed5e";
 
+    @Inject private ConfigManager configManager;
     @Inject private KspBonesToBananasConfig config;
     @Inject private KspBonesToBananasScript script;
     @Inject private KspBonesToBananasOverlay overlay;
@@ -43,10 +45,11 @@ public class KspBonesToBananasPlugin extends Plugin
     @Override
     protected void startUp()
     {
+        configManager.setConfiguration("kspBonesToBananas", "version", VERSION + " (" + COMMIT + ")");
         breaks.start(config, script::isActivelyRunning);
         overlayManager.add(overlay);
         script.run(config);
-        log.info("KSP Bones to Bananas v{} started", VERSION);
+        log.info("KSP Bones to Bananas v{} ({}) started", VERSION, COMMIT);
     }
 
     @Override
