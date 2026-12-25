@@ -43,7 +43,7 @@ public class KspBonesToBananasPlugin extends Plugin
     @Override
     protected void startUp()
     {
-        breaks.start(config);
+        breaks.start(config, script::isActivelyRunning);
         overlayManager.add(overlay);
         script.run(config);
         log.info("KSP Bones to Bananas v{} started", VERSION);
@@ -55,11 +55,11 @@ public class KspBonesToBananasPlugin extends Plugin
         try
         {
             script.stopScript();
-            overlayManager.remove(overlay);
             log.info("KSP Bones to Bananas stopped");
         }
         finally
         {
+            overlayManager.remove(overlay);
             breaks.shutdown();
         }
     }

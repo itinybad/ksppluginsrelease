@@ -40,7 +40,7 @@ public class KspBonesToBananasScript extends KspBreakAwareScript
     private static final int LOOP_MS = 250;
     private static final int MAX_GE_RETRIES = 5;
 
-    private KspBonesToBananasConfig config;
+    private volatile KspBonesToBananasConfig config;
     private final BonesToBananasPriceService prices = new BonesToBananasPriceService();
     private final KspBonesToBananasAntiban antiban = new KspBonesToBananasAntiban();
     private final Deque<GeOrder> buyQueue = new ArrayDeque<>();
@@ -93,8 +93,6 @@ public class KspBonesToBananasScript extends KspBreakAwareScript
                 }
                 if (KspBreakService.shouldPause())
                 {
-                    if (config.antiban())
-                        antiban.resumeCanvasMouseIfReady(InputArbiter.isHuman());
                     reportStartupGate("Paused: break or priority plugin");
                     return;
                 }
@@ -189,12 +187,32 @@ public class KspBonesToBananasScript extends KspBreakAwareScript
         }
     }
 
+    public boolean isActivelyRunning()
+    {
+        KspBonesToBananasState current = state;
+        return current != KspBonesToBananasState.STOPPED
+                && current != KspBonesToBananasState.ERROR
+                && current != KspBonesToBananasState.WAITING_FOR_PROFIT;
+    }
+
     private void start()
     {
-        if (level(Skill.MAGIC) < 15)
+        int magic = level(Skill.MAGIC);
+        if (magic <= 0)
+        {
+            status = "Waiting for skill levels";
+            return;
+        }
+        if (magic < 15)
         {
             state = KspBonesToBananasState.ERROR;
             status = "15 Magic required";
+            return;
+        }
+        if (Microbot.getVarbitValue(4070) != 0)
+        {
+            state = KspBonesToBananasState.ERROR;
+            status = "Switch to Standard spellbook";
             return;
         }
         state = KspBonesToBananasState.SCANNING_MARKET;
@@ -388,6 +406,20 @@ public class KspBonesToBananasScript extends KspBreakAwareScript
         {
             state = KspBonesToBananasState.PREPARING_BATCH;
             status = "Equipped staff changed - recalculating";
+            return;
+        }
+        if (Microbot.getVarbitValue(4070) != 0)
+        {
+            state = KspBonesToBananasState.ERROR;
+            status = "Switch to Standard spellbook";
+            return;
+        }
+        if (Rs2Inventory.itemQuantity(ItemID.NATURERUNE) < 1
+                || (!freeWater && Rs2Inventory.itemQuantity(ItemID.WATERRUNE) < 2)
+                || (!freeEarth && Rs2Inventory.itemQuantity(ItemID.EARTHRUNE) < 2))
+        {
+            state = KspBonesToBananasState.PREPARING_BATCH;
+            status = "Missing runes in inventory";
             return;
         }
 

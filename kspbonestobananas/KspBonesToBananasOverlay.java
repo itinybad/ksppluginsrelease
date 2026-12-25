@@ -29,6 +29,7 @@ public class KspBonesToBananasOverlay extends OverlayPanel
     public Dimension render(Graphics2D graphics)
     {
         KspBonesToBananasScript script = plugin.getScript();
+        if (script == null) return null;
         BonesToBananasQuote quote = script.getActiveQuote();
         panelComponent.getChildren().clear();
         panelComponent.setPreferredSize(new Dimension(300, 0));

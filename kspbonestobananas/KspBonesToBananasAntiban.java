@@ -11,11 +11,12 @@ final class KspBonesToBananasAntiban
 {
     private static final Logger log = LoggerFactory.getLogger(KspBonesToBananasAntiban.class);
     private long lastCanvasReturnAttemptAt;
-    private long pauseUntil;
+    private volatile long pauseUntil;
     private long offscreenSince;
     private boolean awaitingCanvasReturn;
-    private int castsUntilLongBreak, shortPauses, longBreaks;
-    private String activity = "Ready";
+    private int castsUntilLongBreak;
+    private volatile int shortPauses, longBreaks;
+    private volatile String activity = "Ready";
 
     void reset(KspBonesToBananasConfig.AntibanProfile profile)
     {
@@ -44,9 +45,12 @@ final class KspBonesToBananasAntiban
 
     String getActivity()
     {
-        if (isPaused()) return activity + " (" + Math.max(1L, (pauseUntil - System.currentTimeMillis()) / 1000L) + "s)";
-        if ("Short pause".equals(activity) || "Long break".equals(activity) || "Cast variation".equals(activity)) activity = "Ready";
-        return activity;
+        String current = activity;
+        long until = pauseUntil;
+        long now = System.currentTimeMillis();
+        if (now < until) return current + " (" + Math.max(1L, (until - now) / 1000L) + "s)";
+        if ("Short pause".equals(current) || "Long break".equals(current) || "Cast variation".equals(current)) return "Ready";
+        return current;
     }
 
     void afterSuccessfulCast(KspBonesToBananasConfig.AntibanProfile p)
