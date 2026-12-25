@@ -10,10 +10,12 @@ import lombok.extern.slf4j.Slf4j;
 import net.runelite.api.GrandExchangeOffer;
 import net.runelite.api.GrandExchangeOfferState;
 import net.runelite.api.Skill;
+import net.runelite.api.gameval.InterfaceID;
 import net.runelite.api.gameval.ItemID;
 import net.runelite.client.plugins.microbot.Microbot;
 import net.runelite.client.plugins.microbot.kspsupport.KspBreakAwareScript;
 import net.runelite.client.plugins.microbot.kspsupport.KspBreakService;
+import net.runelite.client.plugins.microbot.kspsupport.KspGePrices;
 import net.runelite.client.plugins.microbot.util.bank.Rs2Bank;
 import net.runelite.client.plugins.microbot.util.input.InputArbiter;
 import net.runelite.client.plugins.microbot.util.equipment.Rs2Equipment;
@@ -27,6 +29,7 @@ import net.runelite.client.plugins.microbot.util.magic.Rs2Spells;
 import net.runelite.client.plugins.microbot.util.magic.Rs2Staff;
 import net.runelite.client.plugins.microbot.util.magic.Runes;
 import net.runelite.client.plugins.microbot.util.player.Rs2Player;
+import net.runelite.client.plugins.microbot.util.widget.Rs2Widget;
 
 import static net.runelite.client.plugins.microbot.util.Global.sleep;
 import static net.runelite.client.plugins.microbot.util.Global.sleepUntil;
@@ -572,10 +575,10 @@ public class KspBonesToBananasScript extends KspBreakAwareScript
         }
 
         if (!ensureBank()) return;
-        if (Rs2Inventory.itemQuantity(ItemID.BANANA) > 0)
+        if (Rs2Inventory.itemQuantity("Banana", true) > 0)
         {
             Rs2Bank.depositAll("Banana", true);
-            if (!sleepUntil(() -> Rs2Inventory.itemQuantity(ItemID.BANANA) == 0, 3000)) return;
+            if (!sleepUntil(() -> Rs2Inventory.itemQuantity("Banana", true) == 0, 3000)) return;
         }
 
         bankedBananas = Math.max(0, Rs2Bank.count(ItemID.BANANA));
@@ -586,6 +589,24 @@ public class KspBonesToBananasScript extends KspBreakAwareScript
             return;
         }
 
+        int price = prices.sellOfferPrice(ItemID.BANANA, config.sellDiscountPercent(),
+                Math.min(MAX_GE_RETRIES, sellRetryLevel), config.priceSource());
+        if (price <= 0)
+        {
+            status = "No live Banana sell price";
+            return;
+        }
+
+        if (Rs2Inventory.emptySlotCount() <= 0)
+        {
+            cleanInventoryForBatch();
+            if (Rs2Inventory.emptySlotCount() <= 0)
+            {
+                status = "No inventory space for noted Bananas";
+                return;
+            }
+        }
+
         if (!bankMode(false)) return;
         status = "Withdrawing noted Bananas";
         if (!Rs2Bank.withdrawAll("Banana", true)
@@ -594,13 +615,6 @@ public class KspBonesToBananasScript extends KspBreakAwareScript
         int quantity = Rs2Inventory.itemQuantity("Banana", true);
         Rs2Bank.closeBank();
         if (!sleepUntil(() -> !Rs2Bank.isOpen(), 3000)) return;
-
-        int price = prices.sellOfferPrice(ItemID.BANANA, config.sellDiscountPercent(), sellRetryLevel, config.priceSource());
-        if (price <= 0)
-        {
-            status = "No live Banana sell price";
-            return;
-        }
 
         geOrder = new GeOrder(GrandExchangeAction.SELL, ItemID.BANANA, "Banana", quantity, price);
         tickGeOrder();
@@ -783,14 +797,11 @@ public class KspBonesToBananasScript extends KspBreakAwareScript
 
     private void placeOrder(GeOrder order)
     {
-        if (order.action == GrandExchangeAction.BUY)
+        order.slot = firstFreeGeSlot();
+        if (order.slot == null)
         {
-            order.slot = firstFreeGeSlot();
-            if (order.slot == null)
-            {
-                status = "Waiting for a free GE slot";
-                return;
-            }
+            status = "Waiting for a free GE slot";
+            return;
         }
 
         status = (order.action == GrandExchangeAction.BUY ? "Placing buy: " : "Placing sell: ") + order.itemName;
@@ -848,14 +859,27 @@ public class KspBonesToBananasScript extends KspBreakAwareScript
             status = "Cannot modify: waiting for tracked GE slot (" + order.itemName + ")";
             return;
         }
+        OfferSnapshot preModify = offer(order.slot);
+        if (order.action == GrandExchangeAction.BUY && preModify != null && preModify.itemId == order.itemId)
+        {
+            int delta = Math.max(0, preModify.filled - order.observedFilled);
+            if (delta > 0)
+            {
+                BonesToBananasTradeLimits.recordFill(accountName(), order.itemId, delta);
+                order.observedFilled = preModify.filled;
+            }
+        }
+        if (order.pendingModifiedPrice > 0 && preModify != null && preModify.price == order.price)
+        {
+            order.pendingModifiedPrice = 0;
+        }
+        int nextRetry = Math.min(MAX_GE_RETRIES, order.retryLevel + 1);
         int newPrice = order.action == GrandExchangeAction.BUY
-                ? prices.buyOfferPrice(order.itemId, config.buyMarkupPercent(),
-                        Math.min(MAX_GE_RETRIES, ++buyRetryLevel), config.priceSource())
-                : prices.sellOfferPrice(order.itemId, config.sellDiscountPercent(),
-                        Math.min(MAX_GE_RETRIES, ++sellRetryLevel), config.priceSource());
+                ? prices.buyOfferPrice(order.itemId, config.buyMarkupPercent(), nextRetry, config.priceSource())
+                : prices.sellOfferPrice(order.itemId, config.sellDiscountPercent(), nextRetry, config.priceSource());
         if (order.action == GrandExchangeAction.BUY)
         {
-            BonesToBananasQuote retryQuote = prices.quote(activeBone, config, freeWater, freeEarth, maxBatchSize(), buyRetryLevel);
+            BonesToBananasQuote retryQuote = prices.quote(activeBone, config, freeWater, freeEarth, maxBatchSize(), nextRetry);
             long queued = 0L;
             for (GeOrder other : buyQueue)
                 if (other != order && !other.placed) queued += (long) other.quantity * other.price;
@@ -878,6 +902,7 @@ public class KspBonesToBananasScript extends KspBreakAwareScript
             order.placedAt = System.currentTimeMillis();
             return;
         }
+        order.retryLevel = nextRetry;
         order.pendingModifiedPrice = newPrice;
         order.placedAt = System.currentTimeMillis();
         status = "Verifying modified offer price: " + order.itemName;
@@ -1032,28 +1057,47 @@ public class KspBonesToBananasScript extends KspBreakAwareScript
         if (order == null || order.slot == null) return false;
         // Collect-all can clear several finished slots at once. Snapshot each
         // tracked order first and account for its fills before losing the slot.
-        List<GeOrder> completed = new ArrayList<>();
-        for (GeOrder candidate : buyQueue)
+        List<GeOrder> tracked = new ArrayList<>(buyQueue);
+        for (GeOrder candidate : tracked)
         {
             if (!candidate.placed || candidate.slot == null) continue;
             OfferSnapshot snapshot = offer(candidate.slot);
-            if (snapshot == null || snapshot.itemId != candidate.itemId
-                    || snapshot.state != GrandExchangeOfferState.BOUGHT
-                    || snapshot.filled < candidate.quantity) continue;
+            if (snapshot == null || snapshot.itemId != candidate.itemId) continue;
+            if (candidate.pendingModifiedPrice > 0
+                    && snapshot.price == candidate.pendingModifiedPrice
+                    && snapshot.total > 0 && snapshot.total <= candidate.quantity)
+            {
+                candidate.price = candidate.pendingModifiedPrice;
+                candidate.pendingModifiedPrice = 0;
+                if (snapshot.total != candidate.quantity)
+                {
+                    candidate.quantity = snapshot.total;
+                    candidate.observedFilled = 0;
+                }
+            }
+            if (snapshot.state != GrandExchangeOfferState.BOUGHT
+                    || snapshot.total <= 0 || snapshot.filled < snapshot.total) continue;
             int delta = Math.max(0, snapshot.filled - candidate.observedFilled);
             if (delta > 0)
             {
                 BonesToBananasTradeLimits.recordFill(accountName(), candidate.itemId, delta);
                 candidate.observedFilled = snapshot.filled;
             }
-            completed.add(candidate);
         }
         if (!Rs2GrandExchange.collectAllToBank()) return false;
         if (!sleepUntil(() -> orderSlotCleared(order), 5000)) return false;
-        for (GeOrder candidate : completed)
+        for (GeOrder candidate : tracked)
         {
-            if (candidate != order && orderSlotCleared(candidate))
+            if (candidate != order && candidate.placed && candidate.slot != null && orderSlotCleared(candidate))
+            {
+                int remainingDelta = Math.max(0, candidate.quantity - candidate.observedFilled);
+                if (remainingDelta > 0)
+                {
+                    BonesToBananasTradeLimits.recordFill(accountName(), candidate.itemId, remainingDelta);
+                    candidate.observedFilled = candidate.quantity;
+                }
                 buyQueue.remove(candidate);
+            }
         }
         return true;
     }
@@ -1079,9 +1123,12 @@ public class KspBonesToBananasScript extends KspBreakAwareScript
                 return false;
             }
         }
-        if (!Rs2GrandExchange.isOfferScreenOpen()) return true;
+        boolean setupOpen = Rs2Widget.isWidgetVisible(InterfaceID.GeOffers.SETUP);
+        if (!Rs2GrandExchange.isOfferScreenOpen() && !setupOpen) return true;
         Rs2GrandExchange.backToOverview();
-        return sleepUntil(() -> Rs2GrandExchange.isOpen() && !Rs2GrandExchange.isOfferScreenOpen(), 3500);
+        return sleepUntil(() -> Rs2GrandExchange.isOpen()
+                && !Rs2GrandExchange.isOfferScreenOpen()
+                && !Rs2Widget.isWidgetVisible(InterfaceID.GeOffers.SETUP), 3500);
     }
 
     private boolean ensureBank()
@@ -1309,7 +1356,7 @@ public class KspBonesToBananasScript extends KspBreakAwareScript
         GrandExchangeSlots slot;
         boolean placed, abortRequested;
         long placedAt, lastAbortRecoveryAt;
-        int observedFilled;
+        int observedFilled, retryLevel;
 
         GeOrder(GrandExchangeAction action, int itemId, String itemName, int quantity, int price)
         {

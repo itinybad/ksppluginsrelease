@@ -116,8 +116,16 @@ final class KspGeOfferModifier
         sleepUntil(() -> !geSetupOpen() || Rs2Widget.hasWidget("Your offer is much"), 3500);
         if (Rs2Widget.hasWidget("Your offer is much"))
         {
-            Rs2Widget.clickWidget("Yes");
-            sleepUntil(() -> !geSetupOpen(), 3000);
+            if (!Rs2Widget.clickWidget("Yes") || !sleepUntil(() -> !geSetupOpen(), 3000))
+            {
+                log.warn("GE modify aborted: warning dialog not confirmed | slot={} price={}", slot, price);
+                return false;
+            }
+        }
+        if (geSetupOpen())
+        {
+            log.warn("GE modify aborted: setup screen still open after confirm | slot={} price={}", slot, price);
+            return false;
         }
         return true;
     }
