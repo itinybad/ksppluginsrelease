@@ -24,8 +24,10 @@ import javax.inject.Inject;
 )
 public class KspSmartEnchantPlugin extends Plugin {
     public static final String VERSION="0.0.7";
+    public static final String COMMIT="b8a2f0b0";
     private static final Logger LOG=LoggerFactory.getLogger(KspSmartEnchantPlugin.class);
     private final KspBreakService breaks=new KspBreakService();
+    @Inject private ConfigManager configManager;
     @Inject private KspSmartEnchantConfig config;
     @Inject private KspSmartEnchantScript script;
     @Inject private KspSmartEnchantOverlay overlay;
@@ -34,12 +36,13 @@ public class KspSmartEnchantPlugin extends Plugin {
     KspSmartEnchantScript getScript() { return script; }
 
     @Override protected void startUp() {
+        configManager.setConfiguration("kspSmartEnchant", "version", VERSION + " (" + COMMIT + ")");
         breaks.start(config, () -> {
             SmartEnchantState s = script.getState();
             return s != SmartEnchantState.STOPPED && s != SmartEnchantState.ERROR && s != SmartEnchantState.WAITING;
         });
         overlays.add(overlay); script.run(config);
-        LOG.info("KSP Smart Enchant v{} started",VERSION);
+        LOG.info("KSP Smart Enchant v{} ({}) started",VERSION,COMMIT);
     }
 
     @Override protected void shutDown() {

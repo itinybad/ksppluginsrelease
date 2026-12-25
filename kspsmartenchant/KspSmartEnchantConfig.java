@@ -12,6 +12,11 @@ import net.runelite.client.plugins.microbot.kspsupport.KspBreakConfig;
 @ConfigGroup("kspSmartEnchant")
 public interface KspSmartEnchantConfig extends Config, KspBreakConfig {
 
+    @ConfigItem(keyName = "version", name = "Version",
+            description = "Loaded plugin version and git commit.",
+            position = -200)
+    default String version() { return KspSmartEnchantPlugin.VERSION + " (" + KspSmartEnchantPlugin.COMMIT + ")"; }
+
     @ConfigItem(keyName = "priceSource", name = "Price Source",
             description = "Choose CoPilot with Wiki fallback, CoPilot only, Wiki only, GE Guide Prices (Jagex estimates), or RuneLite Prices (cached Wiki valuations). Reference prices are not live trades. Re-start the plugin after changing the source to rebuild any in-progress plan; existing GE offers are not automatically cancelled.",
             position = -100)
