@@ -714,13 +714,23 @@ public class KspBonesToBananasScript extends KspBreakAwareScript
         OfferSnapshot offer = offer(order.slot);
         if (order.pendingModifiedPrice > 0 && offer != null
                 && offer.itemId == order.itemId
-                && offer.price == order.pendingModifiedPrice)
+                && offer.price == order.pendingModifiedPrice
+                && offer.total > 0 && offer.total <= order.quantity
+                && ((order.action == GrandExchangeAction.BUY
+                        && (offer.state == GrandExchangeOfferState.BUYING || offer.state == GrandExchangeOfferState.BOUGHT))
+                    || (order.action == GrandExchangeAction.SELL
+                        && (offer.state == GrandExchangeOfferState.SELLING || offer.state == GrandExchangeOfferState.SOLD))))
         {
             order.price = order.pendingModifiedPrice;
             order.pendingModifiedPrice = 0;
+            if (offer.total != order.quantity)
+            {
+                order.quantity = offer.total;
+                order.observedFilled = 0;
+            }
             order.placedAt = System.currentTimeMillis();
-            log.info("GE offer modified in existing slot | item={} slot={} price={}",
-                    order.itemName, order.slot, order.price);
+            log.info("GE offer modified in existing slot | item={} slot={} price={} qty={}",
+                    order.itemName, order.slot, order.price, order.quantity);
         }
         if (!matchesOrder(offer, order))
         {
@@ -1293,8 +1303,8 @@ public class KspBonesToBananasScript extends KspBreakAwareScript
     private static final class GeOrder
     {
         final GrandExchangeAction action;
-        final int itemId, quantity;
-        int price, pendingModifiedPrice;
+        final int itemId;
+        int quantity, price, pendingModifiedPrice;
         final String itemName;
         GrandExchangeSlots slot;
         boolean placed, abortRequested;
