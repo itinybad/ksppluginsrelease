@@ -207,6 +207,14 @@ public class KspBonesToBananasScript extends KspBreakAwareScript
         if (!ensureBank()) return;
         refreshBananaStock();
 
+        if (!KspGePrices.available(config.priceSource()))
+        {
+            state = KspBonesToBananasState.WAITING_FOR_PROFIT;
+            status = "Warming up live GE prices";
+            nextScanAt = System.currentTimeMillis() + 3_000L;
+            return;
+        }
+
         BonesToBananasQuote bestMarket = null;
         BonesToBananasQuote bestBanked = null;
         boolean members = members();
@@ -292,9 +300,10 @@ public class KspBonesToBananasScript extends KspBreakAwareScript
         cleanInventoryForBatch();
         refreshBananaStock();
 
+        int ownedInInv = Math.max(0, Rs2Inventory.itemQuantity(activeBone.getItemId()));
         int boneBank = Math.max(0, Rs2Bank.count(activeBone.getItemId()));
         boolean boneLimitReached = boneBuyLimitReached();
-        if (boneBank <= 0)
+        if (boneBank <= 0 && ownedInInv <= 0)
         {
             if (boneLimitReached)
             {
@@ -336,7 +345,10 @@ public class KspBonesToBananasScript extends KspBreakAwareScript
         if (!freeWater && !ensureRune(ItemID.WATERRUNE, "Water rune", 2)) return;
         if (!freeEarth && !ensureRune(ItemID.EARTHRUNE, "Earth rune", 2)) return;
 
-        int batch = Math.min(activeQuote.getBatchSize(), Math.min(boneBank, Rs2Inventory.emptySlotCount()));
+        ownedInInv = Math.max(0, Rs2Inventory.itemQuantity(activeBone.getItemId()));
+        int spaceLeft = Math.max(0, Rs2Inventory.emptySlotCount());
+        int toWithdraw = Math.min(Math.max(0, activeQuote.getBatchSize() - ownedInInv), Math.min(boneBank, spaceLeft));
+        int batch = ownedInInv + toWithdraw;
         if (batch <= 0)
         {
             status = "No inventory space for bones";
@@ -350,11 +362,14 @@ public class KspBonesToBananasScript extends KspBreakAwareScript
         }
 
         currentBatch = batch;
-        status = "Withdrawing " + batch + " x " + activeBone.getItemName();
-        if (!Rs2Bank.withdrawX(activeBone.getItemId(), batch)
-                || !sleepUntil(() -> Rs2Inventory.itemQuantity(activeBone.getItemId()) >= batch, 4500))
+        if (toWithdraw > 0)
         {
-            return;
+            status = "Withdrawing " + toWithdraw + " x " + activeBone.getItemName();
+            if (!Rs2Bank.withdrawX(activeBone.getItemId(), toWithdraw)
+                    || !sleepUntil(() -> Rs2Inventory.itemQuantity(activeBone.getItemId()) >= batch, 4500))
+            {
+                return;
+            }
         }
 
         Rs2Bank.closeBank();
@@ -429,7 +444,8 @@ public class KspBonesToBananasScript extends KspBreakAwareScript
         }
 
         updateStaff();
-        activeQuote = prices.quote(activeBone, config, freeWater, freeEarth, maxBatchSize());
+        int restockRetry = Math.min(MAX_GE_RETRIES, buyRetryLevel);
+        activeQuote = prices.quote(activeBone, config, freeWater, freeEarth, maxBatchSize(), restockRetry);
         if (!activeQuote.meets(config))
         {
             state = KspBonesToBananasState.SCANNING_MARKET;
@@ -509,9 +525,11 @@ public class KspBonesToBananasScript extends KspBreakAwareScript
             return;
         }
 
+        int boneRemaining = BonesToBananasTradeLimits.remaining(accountName(), activeBone.getItemId());
         int minimumTarget = Math.max(ownedBones, minimumProfitableBones);
-        long maximumTargetLong = (long) ownedBones + Math.max(1, config.restockBones());
-        int maximumTarget = (int) Math.min(Integer.MAX_VALUE, maximumTargetLong);
+        long maxByConfig = (long) ownedBones + Math.max(1, config.restockBones());
+        long maxByLimit = (long) ownedBones + Math.max(0, boneRemaining);
+        int maximumTarget = (int) Math.min(Integer.MAX_VALUE, Math.min(maxByConfig, maxByLimit));
         int targetBones = affordableRestockTarget(minimumTarget, maximumTarget, budget);
 
         if (targetBones < minimumTarget)
@@ -523,21 +541,15 @@ public class KspBonesToBananasScript extends KspBreakAwareScript
         }
 
         int castsNeeded = (targetBones + activeQuote.getBatchSize() - 1) / activeQuote.getBatchSize();
-        buildBuy(activeBone.getItemId(), activeBone.getItemName(), targetBones);
-        buildBuy(ItemID.NATURERUNE, "Nature rune", castsNeeded);
-        if (!freeWater) buildBuy(ItemID.WATERRUNE, "Water rune", castsNeeded * 2);
-        if (!freeEarth) buildBuy(ItemID.EARTHRUNE, "Earth rune", castsNeeded * 2);
+        boolean allQueued = buildBuy(activeBone.getItemId(), activeBone.getItemName(), targetBones, restockRetry)
+                && buildBuy(ItemID.NATURERUNE, "Nature rune", castsNeeded, restockRetry)
+                && (freeWater || buildBuy(ItemID.WATERRUNE, "Water rune", castsNeeded * 2, restockRetry))
+                && (freeEarth || buildBuy(ItemID.EARTHRUNE, "Earth rune", castsNeeded * 2, restockRetry));
 
-        if (Rs2Bank.count(ItemID.COINS) > 0)
+        if (!allQueued)
         {
-            int before = Rs2Inventory.itemQuantity(ItemID.COINS);
-            status = "Withdrawing trading cash";
-            if (!Rs2Bank.withdrawAll(ItemID.COINS)
-                    || !sleepUntil(() -> Rs2Inventory.itemQuantity(ItemID.COINS) > before, 5000)) return;
+            buyQueue.clear();
         }
-
-        Rs2Bank.closeBank();
-        sleepUntil(() -> !Rs2Bank.isOpen(), 3000);
 
         if (buyQueue.isEmpty())
         {
@@ -549,6 +561,17 @@ public class KspBonesToBananasScript extends KspBreakAwareScript
             status = "No eligible GE buys: limit or price unavailable";
             return;
         }
+
+        if (Rs2Bank.count(ItemID.COINS) > 0)
+        {
+            int before = Rs2Inventory.itemQuantity(ItemID.COINS);
+            status = "Withdrawing trading cash";
+            if (!Rs2Bank.withdrawAll(ItemID.COINS)
+                    || !sleepUntil(() -> Rs2Inventory.itemQuantity(ItemID.COINS) > before, 5000)) return;
+        }
+
+        Rs2Bank.closeBank();
+        sleepUntil(() -> !Rs2Bank.isOpen(), 3000);
 
         status = "Buying " + buyQueue.size() + " profitable input(s)";
         tickBuyQueue();
@@ -634,23 +657,25 @@ public class KspBonesToBananasScript extends KspBreakAwareScript
         }
     }
 
-    private void buildBuy(int itemId, String name, int target)
+    private boolean buildBuy(int itemId, String name, int target, int retry)
     {
         int owned = Math.max(0, Rs2Bank.count(itemId)) + Math.max(0, Rs2Inventory.itemQuantity(itemId));
         int need = Math.max(0, target - owned);
-        if (need <= 0) return;
+        if (need <= 0) return true;
         int remaining = BonesToBananasTradeLimits.remaining(accountName(), itemId);
         if (remaining <= 0)
         {
             status = "GE 4h buy limit reached for " + name + " (observed client fills)";
             log.info("Bones to Bananas GE buy limit reached | item={} itemId={} owned={} need={}",
                     name, itemId, owned, need);
-            return;
+            return false;
         }
         int quantity = Math.min(need, remaining);
-        BonesToBananasQuote retryQuote = prices.quote(activeBone, config, freeWater, freeEarth, maxBatchSize(), buyRetryLevel);
-        int price = retryQuote.meets(config) ? prices.buyOfferPrice(itemId, config.buyMarkupPercent(), buyRetryLevel, config.priceSource()) : -1;
-        if (price > 0) buyQueue.addLast(new GeOrder(GrandExchangeAction.BUY, itemId, name, quantity, price));
+        BonesToBananasQuote retryQuote = prices.quote(activeBone, config, freeWater, freeEarth, maxBatchSize(), retry);
+        int price = retryQuote.meets(config) ? prices.buyOfferPrice(itemId, config.buyMarkupPercent(), retry, config.priceSource()) : -1;
+        if (price <= 0) return false;
+        buyQueue.addLast(new GeOrder(GrandExchangeAction.BUY, itemId, name, quantity, price));
+        return true;
     }
 
     /**
@@ -1159,14 +1184,23 @@ public class KspBonesToBananasScript extends KspBreakAwareScript
 
     private void cleanInventoryForBatch()
     {
-        String[] keep;
-        if (freeWater && freeEarth) keep = new String[]{"Nature rune"};
-        else if (freeWater) keep = new String[]{"Nature rune", "Earth rune"};
-        else if (freeEarth) keep = new String[]{"Nature rune", "Water rune"};
-        else keep = new String[]{"Nature rune", "Water rune", "Earth rune"};
+        List<String> keepList = new ArrayList<>();
+        keepList.add("Nature rune");
+        if (!freeWater) keepList.add("Water rune");
+        if (!freeEarth) keepList.add("Earth rune");
+        if (state == KspBonesToBananasState.PREPARING_BATCH && activeBone != null)
+            keepList.add(activeBone.getItemName());
 
-        Rs2Bank.depositAllExcept(true, keep);
-        sleep(180, 300);
+        String[] keep = keepList.toArray(new String[0]);
+        if (Rs2Bank.depositAllExcept(true, keep))
+        {
+            sleepUntil(() -> Rs2Inventory.itemQuantity("Banana", true) == 0
+                    && Rs2Inventory.emptySlotCount() > 0, 2500);
+        }
+        else
+        {
+            sleep(180, 300);
+        }
     }
 
     private boolean hasRuneSupply(int id, int needed) { return totalSupply(id) >= needed; }
