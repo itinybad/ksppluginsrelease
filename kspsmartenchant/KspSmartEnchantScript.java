@@ -548,6 +548,8 @@ public class KspSmartEnchantScript extends KspBreakAwareScript {
                 .itemName(itemName).exact(true).quantity(o.quantity).price(o.price).closeAfterCompletion(false).build());
         } catch (RuntimeException ex) {
             LOG.warn("Offer submission returned an error; checking observed slots before any retry",ex);
+        } finally {
+            o.submittedAt=System.currentTimeMillis();
         }
     }
 
@@ -601,6 +603,11 @@ public class KspSmartEnchantScript extends KspBreakAwareScript {
         if (o.matches(observed) && !o.active(observed) && observed.filled==o.quantity
                 && System.currentTimeMillis()-o.pendingAt>=3000) {
             o.clearModification(); return;
+        }
+        if (Rs2Widget.hasWidget("Your offer is much") && verifiedEdit(o, o.pendingPrice)
+                && !KspBreakService.shouldPause()) {
+            Rs2Widget.clickWidget("Yes");
+            return;
         }
         if (System.currentTimeMillis()-o.pendingAt>12_000)
             fail("GE modification unconfirmed; inspect owned offer manually");
@@ -779,11 +786,11 @@ public class KspSmartEnchantScript extends KspBreakAwareScript {
         }
         if (!sleepUntil(() -> verifiedEdit(o, o.price), 3000)) {
             logEditCheck(o, "before-price-click");
-            return false;
+            return abortModifyUi();
         }
         logEditCheck(o, "editor-verified");
         int setupQuantity=Microbot.getVarbitValue(GE_SETUP_QUANTITY_VARBIT);
-        if (setupQuantity<=0) return false;
+        if (setupQuantity<=0) return abortModifyUi();
         java.awt.Rectangle priceButtonBounds=Microbot.getClientThread().runOnClientThreadOptional(() -> {
             Widget setup=Microbot.getClient().getWidget(InterfaceID.GeOffers.SETUP);
             Widget customPrice=setup==null?null:setup.getChild(GE_PRICE_X_CHILD);
@@ -793,34 +800,34 @@ public class KspSmartEnchantScript extends KspBreakAwareScript {
         }).orElse(null);
         if (priceButtonBounds==null) {
             logEditCheck(o, "price-button-unavailable");
-            return false;
+            return abortModifyUi();
         }
         LOG.info("GE edit clicking custom price | widget={} child={} bounds={}",
             InterfaceID.GeOffers.SETUP, GE_PRICE_X_CHILD, priceButtonBounds);
         Microbot.getMouse().click(priceButtonBounds);
         if (!sleepUntil(this::gePriceInputOpen,2500)) {
             logEditCheck(o, "price-input-not-open");
-            return false;
+            return abortModifyUi();
         }
         logEditCheck(o, "price-input-open");
         sleep(600,1000);
         if (!gePriceInputOpen() || !verifiedEdit(o, o.price)) {
             logEditCheck(o, "price-input-verification-failed");
-            return false;
+            return abortModifyUi();
         }
         Rs2GrandExchange.setChatboxValue(price);
         LOG.info("GE edit entered target price | price={}", price);
         sleep(500,750);
         if (!gePriceInputOpen() || !verifiedEdit(o, o.price)) {
             logEditCheck(o, "price-input-verification-failed");
-            return false;
+            return abortModifyUi();
         }
         Rs2Keyboard.enter();
         if (!sleepUntil(() -> !gePriceInputOpen() && setupOfferPrice()==price,2500) || !geSetupOpen()
                 || Microbot.getVarbitValue(GE_SETUP_QUANTITY_VARBIT)!=setupQuantity
                 || !verifiedEdit(o, price) || KspBreakService.shouldPause()) {
             logEditCheck(o, "new-price-or-confirm-verification-failed");
-            return false;
+            return abortModifyUi();
         }
         // Recheck the cash and profit bound before committing, since entry takes several ticks.
         int stillAllowed=modificationPrice(o);
@@ -829,11 +836,14 @@ public class KspSmartEnchantScript extends KspBreakAwareScript {
                 || Microbot.getVarbitValue(GE_SETUP_QUANTITY_VARBIT)!=setupQuantity
                 || !verifiedEdit(o, price) || KspBreakService.shouldPause()) {
             logEditCheck(o, "new-price-or-confirm-verification-failed");
-            return false;
+            return abortModifyUi();
+        }
+        if (!Rs2Widget.clickWidget(InterfaceID.GeOffers.SETUP_CONFIRM)) {
+            logEditCheck(o, "confirm-click-failed");
+            return abortModifyUi();
         }
         o.modificationConfirmIssued=true;
         o.pendingAt=System.currentTimeMillis();
-        if (!Rs2Widget.clickWidget(InterfaceID.GeOffers.SETUP_CONFIRM)) return true;
         sleepUntil(() -> !geSetupOpen() || Rs2Widget.hasWidget("Your offer is much")
                 || o.confirmsModification(offers().get(o.slot)),3000);
         if (Rs2Widget.hasWidget("Your offer is much") && verifiedEdit(o, price)
@@ -842,6 +852,14 @@ public class KspSmartEnchantScript extends KspBreakAwareScript {
         }
         // The next tick reconciles the actual slot price and progress; no blind retry.
         return true;
+    }
+
+    private boolean abortModifyUi() {
+        if (Rs2GrandExchange.isOpen() && (geSetupOpen() || Rs2GrandExchange.isOfferScreenOpen())) {
+            Rs2GrandExchange.backToOverview();
+            sleepUntil(() -> !geSetupOpen() && !Rs2GrandExchange.isOfferScreenOpen(), 2500);
+        }
+        return false;
     }
 
     private void logEditCheck(EnchantGeOrder o, String stage) {
@@ -897,7 +915,11 @@ public class KspSmartEnchantScript extends KspBreakAwareScript {
 
     private boolean ensureBank() {
         if (Rs2Bank.isOpen()) return true;
-        if (Rs2GrandExchange.isOpen()) { Rs2GrandExchange.closeExchange(); return false; }
+        if (Rs2GrandExchange.isOpen()) {
+            Rs2GrandExchange.closeExchange();
+            sleepUntil(() -> !Rs2GrandExchange.isOpen(), 2000);
+            return false;
+        }
         status="Opening GE banker";
         return KspSmartEnchantGeAccess.openLocalBank() && sleepUntil(Rs2Bank::isOpen,5000);
     }
@@ -929,7 +951,11 @@ public class KspSmartEnchantScript extends KspBreakAwareScript {
     private boolean ensureGe() {
         for (EnchantGeOrder order:activeOrders.values())
             if (order.pendingPrice>0) return false;
-        if (Rs2Bank.isOpen()) { Rs2Bank.closeBank(); return false; }
+        if (Rs2Bank.isOpen()) {
+            Rs2Bank.closeBank();
+            sleepUntil(() -> !Rs2Bank.isOpen(), 2000);
+            return false;
+        }
         if (!Rs2GrandExchange.isOpen()) {
             status="Opening GE clerk";
             if (!KspSmartEnchantGeAccess.openLocalExchange() || !sleepUntil(Rs2GrandExchange::isOpen,5000)) return false;
